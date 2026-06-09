@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gözetmenlik Görevleri</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f0; color: #1a1a1a; }
+
+  .header { background: #1a3a5c; color: white; padding: 1rem 1.25rem; position: sticky; top: 0; z-index: 10; }
+  .header h1 { font-size: 16px; font-weight: 600; }
+  .header p { font-size: 12px; opacity: 0.7; margin-top: 2px; }
+
+  .filter-bar { background: white; padding: 0.75rem 1rem; border-bottom: 1px solid #e0e0e0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .filter-bar label { font-size: 12px; color: #666; }
+  .filter-bar input { border: 1px solid #ddd; border-radius: 6px; padding: 5px 10px; font-size: 13px; flex: 1; min-width: 0; }
+  .toggle-btn { font-size: 12px; padding: 5px 12px; border-radius: 6px; border: 1px solid #ddd; background: white; cursor: pointer; white-space: nowrap; }
+  .toggle-btn.active { background: #1a3a5c; color: white; border-color: #1a3a5c; }
+
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0.75rem 1rem; background: white; border-bottom: 1px solid #e0e0e0; }
+  .stat { background: #f5f5f0; border-radius: 8px; padding: 0.5rem 0.75rem; }
+  .stat-num { font-size: 22px; font-weight: 600; color: #1a3a5c; }
+  .stat-label { font-size: 11px; color: #888; margin-top: 1px; }
+
+  .list { padding: 0.75rem 1rem; display: flex; flex-direction: column; gap: 8px; }
+
+  .card { background: white; border-radius: 10px; padding: 0.875rem 1rem; border: 1px solid #e8e8e8; }
+  .card.today { border-left: 3px solid #e05c1a; }
+  .card.upcoming { border-left: 3px solid #1a3a5c; }
+  .card.past { opacity: 0.5; border-left: 3px solid #ccc; }
+
+  .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
+  .card-date { font-size: 11px; font-weight: 600; color: #888; text-transform: uppercase; letter-spacing: 0.03em; }
+  .badge { font-size: 10px; padding: 2px 8px; border-radius: 10px; font-weight: 600; white-space: nowrap; }
+  .badge.today { background: #fde8dc; color: #c04010; }
+  .badge.upcoming { background: #dce8f5; color: #0c3060; }
+  .badge.past { background: #ebebeb; color: #888; }
+
+  .card-course { font-size: 14px; font-weight: 600; color: #1a1a1a; margin-bottom: 4px; }
+  .card-detail { font-size: 12px; color: #666; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .card-detail span { display: flex; align-items: center; gap: 3px; }
+
+  .empty { text-align: center; padding: 3rem 1rem; color: #999; font-size: 14px; }
+  .loading { text-align: center; padding: 3rem 1rem; color: #999; font-size: 14px; }
+  .error { background: #fde8dc; border-radius: 8px; padding: 1rem; margin: 1rem; font-size: 13px; color: #c04010; }
+
+  .section-title { font-size: 11px; font-weight: 700; color: #888; text-transform: uppercase; letter-spacing: 0.05em; margin: 0.5rem 0 0.25rem; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>🎓 Gözetmenlik Görevleri</h1>
+  <p id="subtitle">EHMB · 2025–2026 Bahar</p>
+</div>
+
+<div class="filter-bar">
+  <input type="text" id="search" placeholder="İsim veya ders ara..." oninput="render()">
+  <button class="toggle-btn active" id="btn-active" onclick="toggleFilter('active')">Aktif</button>
+  <button class="toggle-btn" id="btn-past" onclick="toggleFilter('past')">Geçmiş</button>
+</div>
+
+<div class="stats">
+  <div class="stat">
+    <div class="stat-num" id="stat-total">–</div>
+    <div class="stat-label">Yaklaşan görev</div>
+  </div>
+  <div class="stat">
+    <div class="stat-num" id="stat-week">–</div>
+    <div class="stat-label">Bu hafta</div>
+  </div>
+</div>
+
+<div class="list" id="list">
+  <div class="loading">Veriler yükleniyor…</div>
+</div>
+
+<script>
+const CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ4bCKzs4jTgk0Gwn5sL5xXBSVlZItqgV_j6ER3pwJ6VqqN7L7dqk3z_PWuBgHwnQuds0d_n84edWS9/pub?gid=0&single=true&output=csv';
+
+let allRows = [];
+let showPast = false;
+
+function parseDate(str) {
+  if (!str) return null;
+  str = str.trim();
+  // Try DD.MM.YYYY
+  let m = str.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+  if (m) return new Date(+m[3], +m[2]-1, +m[1]);
+  // Try YYYY-MM-DD
+  m = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return new Date(+m[1], +m[2]-1, +m[3]);
+  // Try DD/MM/YYYY
+  m = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return new Date(+m[3], +m[2]-1, +m[1]);
+  return null;
+}
+
+function parseCSV(text) {
+  const lines = text.split('\n');
+  const rows = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const cols = [];
+    let cur = '', inQ = false;
+    for (let c = 0; c < line.length; c++) {
+      const ch = line[c];
+      if (ch === '"') { inQ = !inQ; }
+      else if (ch === ',' && !inQ) { cols.push(cur.trim()); cur = ''; }
+      else cur += ch;
+    }
+    cols.push(cur.trim());
+    rows.push(cols);
+  }
+  return rows;
+}
+
+function detectColumns(headers) {
+  const h = headers.map(s => (s||'').toLowerCase());
+  const find = (...terms) => h.findIndex(s => terms.some(t => s.includes(t)));
+  return {
+    date: find('tarih', 'date', 'gün', 'gun'),
+    time: find('saat', 'time', 'zaman'),
+    course: find('ders', 'course', 'kod', 'code', 'sinav', 'sınav'),
+    name: find('ad', 'isim', 'name', 'gözetmen', 'gozetmen', 'personel'),
+    room: find('derslik', 'salon', 'oda', 'room', 'bina'),
+    dept: find('bölüm', 'bolum', 'dept'),
+  };
+}
+
+async function loadData() {
+  try {
+    const res = await fetch(CSV_URL);
+    if (!res.ok) throw new Error('Veri alınamadı');
+    const text = await res.text();
+    const rows = parseCSV(text);
+    if (rows.length < 2) throw new Error('Veri boş');
+
+    // Find header row (first row with multiple non-empty cells)
+    let headerIdx = 0;
+    for (let i = 0; i < Math.min(10, rows.length); i++) {
+      if (rows[i].filter(c => c).length > 3) { headerIdx = i; break; }
+    }
+
+    const headers = rows[headerIdx];
+    const cols = detectColumns(headers);
+    const dateCol = cols.date >= 0 ? cols.date : 0;
+
+    allRows = [];
+    for (let i = headerIdx + 1; i < rows.length; i++) {
+      const row = rows[i];
+      if (row.every(c => !c)) continue;
+      const dateStr = row[dateCol] || '';
+      const date = parseDate(dateStr);
+      if (!date) continue;
+
+      allRows.push({
+        date,
+        dateStr: date.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' }),
+        time: cols.time >= 0 ? row[cols.time] : '',
+        course: cols.course >= 0 ? row[cols.course] : (row[1] || ''),
+        name: cols.name >= 0 ? row[cols.name] : '',
+        room: cols.room >= 0 ? row[cols.room] : '',
+        raw: row,
+        headers,
+      });
+    }
+
+    render();
+  } catch (e) {
+    document.getElementById('list').innerHTML = `<div class="error">Veri yüklenemedi: ${e.message}<br><br>Sayfayı yenileyip tekrar deneyin.</div>`;
+  }
+}
+
+function toggleFilter(type) {
+  showPast = (type === 'past');
+  document.getElementById('btn-active').className = 'toggle-btn' + (showPast ? '' : ' active');
+  document.getElementById('btn-past').className = 'toggle-btn' + (showPast ? ' active' : '');
+  render();
+}
+
+function render() {
+  const today = new Date(); today.setHours(0,0,0,0);
+  const weekEnd = new Date(today); weekEnd.setDate(today.getDate() + 7);
+  const search = document.getElementById('search').value.toLowerCase();
+
+  let filtered = allRows.filter(r => {
+    const d = new Date(r.date); d.setHours(0,0,0,0);
+    const isPast = d < today;
+    if (!showPast && isPast) return false;
+    if (showPast && !isPast) return false;
+    if (search) {
+      const haystack = [r.course, r.name, r.room, r.dateStr].join(' ').toLowerCase();
+      if (!haystack.includes(search)) return false;
+    }
+    return true;
+  });
+
+  filtered.sort((a, b) => a.date - b.date);
+
+  const upcoming = allRows.filter(r => { const d = new Date(r.date); d.setHours(0,0,0,0); return d >= today; });
+  const thisWeek = upcoming.filter(r => { const d = new Date(r.date); d.setHours(0,0,0,0); return d < weekEnd; });
+  document.getElementById('stat-total').textContent = upcoming.length;
+  document.getElementById('stat-week').textContent = thisWeek.length;
+
+  const list = document.getElementById('list');
+  if (filtered.length === 0) {
+    list.innerHTML = `<div class="empty">${showPast ? 'Geçmiş görev bulunamadı.' : 'Yaklaşan görev yok.'}</div>`;
+    return;
+  }
+
+  // Group by date
+  const groups = {};
+  filtered.forEach(r => {
+    const key = r.dateStr;
+    if (!groups[key]) groups[key] = [];
+    groups[key].push(r);
+  });
+
+  let html = '';
+  for (const [dateStr, items] of Object.entries(groups)) {
+    html += `<div class="section-title">${dateStr}</div>`;
+    for (const r of items) {
+      const d = new Date(r.date); d.setHours(0,0,0,0);
+      const isToday = d.getTime() === today.getTime();
+      const isPast = d < today;
+      const cls = isToday ? 'today' : isPast ? 'past' : 'upcoming';
+      const badge = isToday ? '<span class="badge today">Bugün</span>' : isPast ? '<span class="badge past">Geçti</span>' : '<span class="badge upcoming">Yaklaşan</span>';
+
+      const details = [];
+      if (r.time) details.push(`🕐 ${r.time}`);
+      if (r.room) details.push(`📍 ${r.room}`);
+      if (r.name) details.push(`👤 ${r.name}`);
+
+      // Also show any extra columns
+      r.headers.forEach((h, i) => {
+        if (!h) return;
+        const val = r.raw[i];
+        if (!val) return;
+        const used = [r.date, r.time, r.course, r.name, r.room];
+        if (used.includes(val)) return;
+        const hl = h.toLowerCase();
+        if (hl.includes('tarih') || hl.includes('date') || hl.includes('gün')) return;
+        details.push(`${h}: ${val}`);
+      });
+
+      html += `
+        <div class="card ${cls}">
+          <div class="card-top">
+            <span class="card-date">${r.time || ''}</span>
+            ${badge}
+          </div>
+          <div class="card-course">${r.course || '(Ders bilgisi yok)'}</div>
+          <div class="card-detail">${details.slice(r.time ? 1 : 0).map(d => `<span>${d}</span>`).join('')}</div>
+        </div>`;
+    }
+  }
+
+  list.innerHTML = html;
+}
+
+loadData();
+</script>
+</body>
+</html>
